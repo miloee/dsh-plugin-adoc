@@ -28,6 +28,12 @@ function toWslPath(value) {
   return '/mnt/' + match[1].toLowerCase() + '/' + match[2].replace(/\\/g, '/')
 }
 
+/** Keep the tail of a diagnostic string, which is where asciidoctor puts the reason. */
+function tailOf(value) {
+  const text = String(value)
+  return text.length > MAX_OUTPUT ? text.slice(-MAX_OUTPUT) : text
+}
+
 /** Run a bash script inside WSL. */
 function runWsl(script, options) {
   const timeoutMs = (options && options.timeoutMs) || 60000
