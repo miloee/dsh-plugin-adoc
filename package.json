@@ -1,0 +1,40 @@
+{
+  "name": "dsh-plugin-adoc",
+  "version": "1.0.0",
+  "description": "AsciiDoc preview for the DeepSeek Harness right sidebar: full Asciidoctor.js rendering, sticky table of contents, scroll spy, resizable and collapsible sidebar, include expansion and inline images.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "client.template.js",
+    "vendor/asciidoctor.script.js",
+    "scripts/build.js",
+    "README.md",
+    "README.en.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "node scripts/build.js"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "dsh-plugin",
+    "asciidoc",
+    "asciidoctor",
+    "preview",
+    "documentation"
+  ],
+  "license": "MIT",
+  "dsh": {
+    "client": {
+      "platform": "web"
+    }
+  }
+}
