@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "AsciiDoc preview",
+    "description": "Render AsciiDoc files in the document preview sidebar, with table of contents, include expansion and inline images."
+  }
+}

@@ -8,7 +8,7 @@
 
 ## 特性
 
-- **完整语法**：内嵌官方 [Asciidoctor.js](https://github.com/asciidoctor/asciidoctor.js) 3.0.4（1.7MB，含 Opal 运行时），不是简化解析器
+- **完整语法**：内嵌官方 [Asciidoctor.js](https://github.com/asciidoctor/asciidoctor.js) 3.0.4（含 Opal 运行时，构建后内嵌进 `client.js`），不是简化解析器
 - **左侧目录栏**：滚动实时高亮当前章节，点击平滑跳转
 - **可折叠 / 可拖宽**：目录栏宽度 140–420px 可拖拽调整，状态写入 localStorage
 - **窄面板自适应**：预览栏窄于 560px 时自动把目录折叠到顶部
@@ -23,45 +23,69 @@ DSH 的文档预览原生支持 Markdown / HTML / 图片 / PDF，但没有 Ascii
 
 ## 安装
 
-> 需要一个已安装的 DSH（桌面版或 `dsh web`）。以下以桌面版 profile `desktop` 为例。
+两种方式**任选其一**，装完都要**完全退出 DSH 再重新启动**（不是刷新页面）。
 
-### 1. 克隆仓库
+### 方式一：下载 zip，运行脚本（推荐）
+
+不需要 git、node 或 npm——脚本只做两件事：复制文件、写一行挂载配置。
+
+1. 下载 [`dsh-plugin-adoc.zip`](https://github.com/miloee/dsh-plugin-adoc/releases/latest/download/dsh-plugin-adoc.zip)（或到 [Releases](https://github.com/miloee/dsh-plugin-adoc/releases) 页面选一个版本）。
+2. 解压到任意目录，例如 `D:\plugins\dsh-plugin-adoc`。
+3. 在该目录打开 PowerShell（资源管理器里 Shift + 右键 → "在此处打开 PowerShell 窗口"），执行：
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\install.ps1
+   ```
+
+脚本会依次：
+
+1. 定位 profile——默认 `desktop`，其次读 `$env:DSH_PROFILE`，两者都没有时取 `profiles` 下唯一的那个；
+2. 把插件复制到 `<profile>\node_modules\dsh-plugin-adoc`；
+3. 在 `<profile>\cordis.patch.yml` 末尾追加 `adoc-tools` 挂载项（改之前自动备份成 `cordis.patch.yml.bak-adoc-<时间>`）；
+4. 校验 `client.js` 是否完整、挂载项是否写进去了。
+
+命令可以重复执行：文件会被刷新，挂载项不会重复写。看到 `Installed dsh-plugin-adoc <版本> into profile '<名字>'` 就成功了。
+
+常用参数：
+
+| 参数 | 默认值 | 说明 |
+|---|---|---|
+| `-Profile <名字>` | `desktop`（或 `$env:DSH_PROFILE`） | 目标 profile；`dsh web` 用户填自己的 profile 名 |
+| `-DshHome <目录>` | `%USERPROFILE%\.dsh` | DSH 主目录（自定义过才需要） |
+| `-Source <目录>` | 脚本所在目录 | 插件文件来源 |
+
+卸载：同一目录执行 `powershell -ExecutionPolicy Bypass -File .\uninstall.ps1`，它会删掉挂载项和复制进去的目录，并同样留备份。
+
+> 如果提示"无法加载文件……因为在此系统上禁止运行脚本"，用上面带 `-ExecutionPolicy Bypass` 的完整命令即可，不用修改系统执行策略。
+
+### 方式二：npm / dsh CLI 一条命令
+
+npm 上的包名是 `dsh-plugin-adoc`，包自带 bundle patch，安装后会自动挂载。前提是 `dsh` 和 `pnpm` 都在 PATH 上：
 
 ```powershell
-git clone https://github.com/<your-name>/dsh-plugin-adoc.git D:\plugins\dsh-plugin-adoc
+npm i -g pnpm      # 还没有 pnpm 时
+dsh plugin add dsh-plugin-adoc
 ```
 
-### 2. 链接进 profile 的 node_modules
-
-DSH 的加载器按 **profile 目录**解析包名，所以把包放进 `<profile>/node_modules` 即可（开发期用目录联接，改代码立即生效）：
+`dsh plugin add` 会把包加进当前 profile 的依赖，并把 `dsh-plugin-adoc` 写进 `dsh.profile.bundles`；挂载行来自包内的 `cordis.patch.yml`，不需要手改配置。卸载：
 
 ```powershell
-$profile = "$env:USERPROFILE\.dsh\profiles\desktop"
-New-Item -ItemType Directory -Force -Path "$profile\node_modules" | Out-Null
-cmd /c mklink /J "$profile\node_modules\dsh-plugin-adoc" "D:\plugins\dsh-plugin-adoc"
+dsh plugin remove dsh-plugin-adoc
 ```
 
-### 3. 在 profile 的 patch 里挂载
+如果 `npm view dsh-plugin-adoc version` 报 404，说明这个版本还没发布到 npm，改用方式一。
 
-编辑 `%USERPROFILE%\.dsh\profiles\desktop\cordis.patch.yml`，在末尾追加：
+> 两种方式**不要叠加**：如果已经用方式一装过，先跑 `uninstall.ps1` 再用 npm；反之，`install.ps1` 检测到该 profile 已按 bundle 方式安装时会直接跳过，不会写第二条挂载项。
 
-```yaml
-- insert:
-    - id: adoc-tools
-      name: "dsh-plugin-adoc"
-```
+### 装完确认
 
-### 4. 重启 DSH
-
-完全退出再启动（不是刷新页面）。之后点开任意 `.adoc` 文件，右侧预览栏就会出现渲染结果。
-
-顶栏会显示一行诊断信息，例如：
+重启后打开任意 `.adoc` 文件，右侧预览栏出现渲染结果即成功。顶栏会显示一行诊断信息，例如：
 
 ```
 AsciiDoc · v12 · 3ms · css:OK pM:0px liH:22 mainW:431
 ```
 
-- `v12`：插件版本
+- `v12`：客户端修订号
 - `css:OK`：样式注入成功
 - `pM/liH`：列表段落的实际 margin 与行高（排查样式问题用）
 - `mainW`：正文区宽度
@@ -83,7 +107,7 @@ AsciiDoc · v12 · 3ms · css:OK pM:0px liH:22 mainW:431
 adoc_render({ source: "D:/docs/design.adoc" })
 ```
 
-它会调用 WSL/系统里的 `asciidoctor` 生成自包含 HTML（样式内嵌），适合需要把 HTML 交付或上传的场景。
+它会调用 WSL/系统里的 `asciidoctor` 生成自包含 HTML（样式内嵌），适合需要把 HTML 交付或上传的场景。这一项需要 WSL 里装有 `asciidoctor`；没有也能用浏览器端预览，`install.ps1` 会提示。
 
 ## 开发
 
@@ -97,6 +121,15 @@ npm run build       # 从 client.template.js + vendor/asciidoctor.script.js 生�
 
 1. 把 `export default function Asciidoctor` 改成 `function Asciidoctor`
 2. 在文件末尾追加 `globalThis.AsciidoctorFactory = Asciidoctor;`
+
+## 发布（维护者）
+
+```powershell
+npm run pack:release     # 生成 dist\dsh-plugin-adoc-<版本>.zip 和 dist\dsh-plugin-adoc.zip
+npm publish              # 发布到 npm（版本号取自 package.json）
+```
+
+zip 里是运行所需文件 + `install.ps1` / `uninstall.ps1`，把它作为 release 资产上传成固定名字 `dsh-plugin-adoc.zip`，README 里的下载链接就始终指向最新版。
 
 ## 已知限制
 

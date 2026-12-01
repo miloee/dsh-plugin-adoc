@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "AsciiDoc 预览",
+    "description": "在右侧文档预览栏直接渲染 AsciiDoc，带目录、include 展开和图片内联。"
+  }
+}

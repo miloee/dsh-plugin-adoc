@@ -1,0 +1,9 @@
+# Loader row for dsh-plugin-adoc.
+#
+# Installed as a bundle (`dsh plugin add dsh-plugin-adoc`), this patch is applied
+# by the plugin manager, so the row below mounts without editing the profile.
+# The zip installer (install.ps1) instead appends the same row to the profile's
+# own cordis.patch.yml, because a hand-copied package is not a profile dependency.
+- insert:
+    - id: adoc-tools
+      name: "dsh-plugin-adoc"

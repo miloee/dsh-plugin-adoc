@@ -1,12 +1,14 @@
 {
   "name": "dsh-plugin-adoc",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "AsciiDoc preview for the DeepSeek Harness right sidebar: full Asciidoctor.js rendering, sticky table of contents, scroll spy, resizable and collapsible sidebar, include expansion and inline images.",
   "type": "module",
   "main": "index.js",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "files": [
@@ -15,12 +17,16 @@
     "client.template.js",
     "vendor/asciidoctor.script.js",
     "scripts/build.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
     "README.md",
     "README.en.md",
     "LICENSE"
   ],
   "scripts": {
-    "build": "node scripts/build.js"
+    "build": "node scripts/build.js",
+    "pack:release": "powershell -ExecutionPolicy Bypass -File scripts/pack.ps1"
   },
   "keywords": [
     "dsh",
@@ -32,7 +38,18 @@
     "documentation"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/miloee/dsh-plugin-adoc.git"
+  },
+  "homepage": "https://github.com/miloee/dsh-plugin-adoc#readme",
+  "bugs": {
+    "url": "https://github.com/miloee/dsh-plugin-adoc/issues"
+  },
   "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "platform": "web"
     }
