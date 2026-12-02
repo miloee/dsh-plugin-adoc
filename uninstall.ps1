@@ -18,18 +18,30 @@
 .PARAMETER DshHome
   DSH home directory. Defaults to $env:DSH_HOME, then the parent of
   $env:DSH_PROFILE_DIR, then %USERPROFILE%\.dsh.
+
+.PARAMETER AllowRoot
+  Extra root this script may delete inside. Profiles outside the standard
+  locations are refused unless their root is listed here.
+
+.PARAMETER WhatIf
+  Print every change the script would make, delete nothing.
 #>
-[CmdletBinding()]
+[CmdletBinding(SupportsShouldProcess)]
 param(
   [Alias('Profile')]
   [string]$ProfileName,
-  [string]$DshHome
+  [string]$DshHome,
+  [string]$AllowRoot
 )
 
 $ErrorActionPreference = 'Stop'
 
 $PluginName = 'dsh-plugin-adoc'
 $RowId = 'adoc-tools'
+
+# -------------------------------------------------------- safety guards ----
+# Same guards as install.ps1: no delete may reach a path that is not a
+# recognised plugin package directory inside an explicitly allowed root.
 
 function Write-Step { param([string]$Text) Write-Host "==> $Text" -ForegroundColor Cyan }
 function Write-Ok { param([string]$Text) Write-Host "  [ok] $Text" -ForegroundColor Green }
@@ -50,6 +62,67 @@ function Read-TextFile {
   return @{ Text = $text; HasBom = $hasBom }
 }
 
+function Get-AbsPath {
+  param([string]$Path)
+  return [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+}
+
+function Test-PathInside {
+  param([string]$Candidate, [string]$Root)
+  $c = Get-AbsPath $Candidate
+  $r = Get-AbsPath $Root
+  return ($c -ieq $r) -or $c.StartsWith($r + '\', [System.StringComparison]::OrdinalIgnoreCase) -or $c.StartsWith($r + '/', [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+function Assert-PluginPath {
+  param([string]$Target, [string[]]$AllowedRoots)
+  $abs = Get-AbsPath $Target
+  $inside = $false
+  foreach ($root in $AllowedRoots) {
+    if ((Test-PathInside $abs $root) -and -not ([string]::IsNullOrWhiteSpace($root))) { $inside = $true; break }
+  }
+  if (-not $inside) {
+    Stop-Uninstall "Refusing to touch $abs : not inside any allowed root ($($AllowedRoots -join '; '))."
+  }
+  if ((Split-Path -Leaf $abs) -ne $PluginName) {
+    Stop-Uninstall "Refusing to touch $abs : leaf is '$(Split-Path -Leaf $abs)', expected '$PluginName'."
+  }
+  return $abs
+}
+
+function Remove-PluginDirectory {
+  param([string]$Target, [string[]]$AllowedRoots)
+  $abs = Assert-PluginPath -Target $Target -AllowedRoots $AllowedRoots
+  $manifestInTarget = Join-Path $abs 'package.json'
+  if (-not (Test-Path -LiteralPath $manifestInTarget -PathType Leaf)) {
+    Stop-Uninstall "Refusing to delete $abs : no package.json inside, this is not a plugin package."
+  }
+  try {
+    $nameInTarget = [string](ConvertFrom-Json ([System.IO.File]::ReadAllText($manifestInTarget))).name
+  }
+  catch {
+    Stop-Uninstall "Refusing to delete $abs : package.json cannot be parsed."
+  }
+  if ($nameInTarget -ne $PluginName) {
+    Stop-Uninstall "Refusing to delete $abs : package.json name is '$nameInTarget', expected '$PluginName'."
+  }
+  if ($PSCmdlet.ShouldProcess($abs, "Delete plugin directory")) {
+    Write-Host "  [rm ] $abs"
+    Remove-Item -LiteralPath $abs -Recurse -Force
+    Write-Ok "deleted node_modules\$PluginName"
+  }
+}
+
+function Remove-PluginJunction {
+  param([string]$Target, [string[]]$AllowedRoots)
+  $abs = Assert-PluginPath -Target $Target -AllowedRoots $AllowedRoots
+  if ($PSCmdlet.ShouldProcess($abs, "Remove junction (link only)")) {
+    Write-Host "  [rm ] junction $abs"
+    & cmd /c rmdir "`"$abs`""
+    if ($LASTEXITCODE -ne 0) { Stop-Uninstall "Could not remove the junction $abs" }
+  }
+}
+
 # ------------------------------------------------------------ dsh home ----
 
 if ([string]::IsNullOrWhiteSpace($DshHome)) { $DshHome = $env:DSH_HOME }
@@ -57,8 +130,17 @@ if ([string]::IsNullOrWhiteSpace($DshHome) -and -not [string]::IsNullOrWhiteSpac
   $DshHome = Split-Path -Parent (Split-Path -Parent $env:DSH_PROFILE_DIR)
 }
 if ([string]::IsNullOrWhiteSpace($DshHome)) { $DshHome = Join-Path $env:USERPROFILE '.dsh' }
-$DshHome = [System.IO.Path]::GetFullPath($DshHome)
+$DshHome = Get-AbsPath $DshHome
 $profilesRoot = Join-Path $DshHome 'profiles'
+
+$allowedRoots = @(
+  (Join-Path $env:USERPROFILE '.dsh'),
+  $DshHome,
+  $env:DSH_HOME,
+  $env:DSH_PROFILE_DIR,
+  $(if (-not [string]::IsNullOrWhiteSpace($env:DSH_PROFILE_DIR)) { Split-Path -Parent $env:DSH_PROFILE_DIR } else { '' }),
+  $AllowRoot
+) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-AbsPath $_ } | Select-Object -Unique
 
 if (-not (Test-Path -LiteralPath $profilesRoot)) {
   Stop-Uninstall "No DSH profiles at $profilesRoot."
@@ -83,9 +165,22 @@ if ([string]::IsNullOrWhiteSpace($ProfileName)) {
   Stop-Uninstall "Cannot pick a profile. Found: $($names -join ', '). Pass -Profile <name>."
 }
 
+# A profile name must be a single folder name; refuse separators so the name
+# cannot climb out of the profiles root.
+if ($ProfileName -match '[\\/:]' -or $ProfileName -eq '.' -or $ProfileName -eq '..') {
+  Stop-Uninstall "Invalid profile name '$ProfileName'. Pass a single folder name."
+}
+
 $profileDir = Join-Path $profilesRoot $ProfileName
 if (-not (Test-Path -LiteralPath $profileDir)) {
   Stop-Uninstall "Profile directory does not exist: $profileDir"
+}
+$profileDir = Get-AbsPath $profileDir
+
+$insideAllowed = $false
+foreach ($root in $allowedRoots) { if (Test-PathInside $profileDir $root) { $insideAllowed = $true; break } }
+if (-not $insideAllowed) {
+  Stop-Uninstall "Refusing to touch profile $profileDir : it is outside every allowed root ($($allowedRoots -join '; ')). Pass -AllowRoot <dir> if this is intentional."
 }
 Write-Step "Removing $PluginName from profile '$ProfileName'"
 
@@ -162,11 +257,16 @@ if (Test-Path -LiteralPath $patchPath) {
     $text = [regex]::Replace($text, "(\r?\n){3,}", "`$1`$1")
     if ($text.Length -gt 0 -and -not $text.EndsWith($newline)) { $text += $newline }
 
-    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    $backup = "$patchPath.bak-adoc-$stamp"
-    Copy-Item -LiteralPath $patchPath -Destination $backup
-    [System.IO.File]::WriteAllText($patchPath, $text, (New-Object System.Text.UTF8Encoding($patch.HasBom)))
-    Write-Ok "removed $removedRows insert block(s) from cordis.patch.yml (backup: $backup)"
+    if ($PSCmdlet.ShouldProcess($patchPath, "Remove loader row (backup first)")) {
+      $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+      $backup = "$patchPath.bak-adoc-$stamp"
+      Copy-Item -LiteralPath $patchPath -Destination $backup
+      [System.IO.File]::WriteAllText($patchPath, $text, (New-Object System.Text.UTF8Encoding($patch.HasBom)))
+      Write-Ok "removed $removedRows insert block(s) from cordis.patch.yml (backup: $backup)"
+    }
+    else {
+      Write-Host "  [dry] would remove $removedRows insert block(s) from $patchPath" -ForegroundColor DarkGray
+    }
   }
 }
 else {
@@ -183,13 +283,11 @@ if (-not $existing) {
 elseif ($existing.LinkType) {
   $linkTarget = $existing.Target
   if ($linkTarget -is [array]) { $linkTarget = $linkTarget[0] }
-  & cmd /c rmdir "`"$target`""
-  if ($LASTEXITCODE -ne 0) { Stop-Uninstall "Could not remove the junction $target" }
+  Remove-PluginJunction -Target $target -AllowedRoots $allowedRoots
   Write-Ok "removed junction node_modules\$PluginName (link only, files kept at $linkTarget)"
 }
 else {
-  Remove-Item -LiteralPath $target -Recurse -Force
-  Write-Ok "deleted node_modules\$PluginName"
+  Remove-PluginDirectory -Target $target -AllowedRoots $allowedRoots
 }
 
 $running = @(Get-Process -Name 'DeepSeek Harness' -ErrorAction SilentlyContinue)

@@ -23,19 +23,37 @@
 
 .PARAMETER Source
   Directory holding the plugin files. Defaults to this script's directory.
+
+.PARAMETER AllowRoot
+  Safety valve for anyone who keeps DSH profiles outside the standard
+  locations. The script refuses to touch any profile directory that is not
+  inside one of: %USERPROFILE%\.dsh, $env:DSH_HOME, $env:DSH_PROFILE_DIR,
+  the parent of $env:DSH_PROFILE_DIR, or this root. Pass the extra root to
+  allow it. Repeated runs inside a test sandbox use this.
+
+.PARAMETER WhatIf
+  Print every copy, write and delete the script would do, change nothing.
 #>
-[CmdletBinding()]
+[CmdletBinding(SupportsShouldProcess)]
 param(
   [Alias('Profile')]
   [string]$ProfileName,
   [string]$DshHome,
-  [string]$Source
+  [string]$Source,
+  [string]$AllowRoot
 )
 
 $ErrorActionPreference = 'Stop'
 
 $PluginName = 'dsh-plugin-adoc'
 $RowId = 'adoc-tools'
+
+# -------------------------------------------------------- safety guards ----
+# These guards exist because a previous script on this machine deleted the
+# whole user profile: a read-only automatic variable swallowed the path and
+# a recursive delete then ran against $HOME. Nothing below may delete a path
+# that is not (a) built from a constant plugin name and (b) inside an
+# explicitly allowed root.
 
 function Write-Step { param([string]$Text) Write-Host "==> $Text" -ForegroundColor Cyan }
 function Write-Ok { param([string]$Text) Write-Host "  [ok] $Text" -ForegroundColor Green }
@@ -61,6 +79,75 @@ function Write-TextFile {
   [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding($HasBom)))
 }
 
+# Resolve a path to its absolute form without requiring it to exist yet.
+function Get-AbsPath {
+  param([string]$Path)
+  return [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+}
+
+# True when $Candidate is $Root itself or strictly inside it (ordinal, case-insensitive).
+function Test-PathInside {
+  param([string]$Candidate, [string]$Root)
+  $c = Get-AbsPath $Candidate
+  $r = Get-AbsPath $Root
+  return ($c -ieq $r) -or $c.StartsWith($r + '\', [System.StringComparison]::OrdinalIgnoreCase) -or $c.StartsWith($r + '/', [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+# Refuse to delete anything that is not a recognised plugin package directory
+# inside an allowed root. Prints the exact target before acting.
+function Remove-PluginDirectory {
+  param([string]$Target, [string[]]$AllowedRoots, [string]$Label)
+  $abs = Get-AbsPath $Target
+  Write-Host "  [rm ] $Label : $abs"
+  $inside = $false
+  foreach ($root in $AllowedRoots) {
+    if ((Test-PathInside $abs $root) -and -not ([string]::IsNullOrWhiteSpace($root))) { $inside = $true; break }
+  }
+  if (-not $inside) {
+    Stop-Install "Refusing to delete $abs : not inside any allowed root ($($AllowedRoots -join '; '))."
+  }
+  # The last path segment must be the plugin name and it must contain our manifest.
+  $leaf = Split-Path -Leaf $abs
+  if ($leaf -ne $PluginName) {
+    Stop-Install "Refusing to delete $abs : leaf is '$leaf', expected '$PluginName'."
+  }
+  $manifestInTarget = Join-Path $abs 'package.json'
+  if (-not (Test-Path -LiteralPath $manifestInTarget -PathType Leaf)) {
+    Stop-Install "Refusing to delete $abs : no package.json inside, this is not a plugin package."
+  }
+  try {
+    $nameInTarget = [string](ConvertFrom-Json ([System.IO.File]::ReadAllText($manifestInTarget))).name
+  }
+  catch {
+    Stop-Install "Refusing to delete $abs : package.json cannot be parsed."
+  }
+  if ($nameInTarget -ne $PluginName) {
+    Stop-Install "Refusing to delete $abs : package.json name is '$nameInTarget', expected '$PluginName'."
+  }
+  if ($PSCmdlet.ShouldProcess($abs, "Delete plugin directory")) {
+    Remove-Item -LiteralPath $abs -Recurse -Force
+  }
+}
+
+# Delete a junction itself, never its target. The link must point at a plugin package.
+function Remove-PluginJunction {
+  param([string]$Target, [string[]]$AllowedRoots)
+  $abs = Get-AbsPath $Target
+  Write-Host "  [rm ] junction : $abs"
+  $inside = $false
+  foreach ($root in $AllowedRoots) {
+    if ((Test-PathInside $abs $root) -and -not ([string]::IsNullOrWhiteSpace($root))) { $inside = $true; break }
+  }
+  if (-not $inside) {
+    Stop-Install "Refusing to remove junction $abs : not inside any allowed root ($($AllowedRoots -join '; '))."
+  }
+  if ((Split-Path -Leaf $abs) -ne $PluginName) { Stop-Install "Refusing to remove junction $abs : unexpected leaf." }
+  if ($PSCmdlet.ShouldProcess($abs, "Remove junction (link only)")) {
+    & cmd /c rmdir "`"$abs`""
+    if ($LASTEXITCODE -ne 0) { Stop-Install "Could not remove the junction $abs" }
+  }
+}
+
 # ---------------------------------------------------------------- source ----
 
 if ([string]::IsNullOrWhiteSpace($Source)) { $Source = $PSScriptRoot }
@@ -84,11 +171,23 @@ if ([string]::IsNullOrWhiteSpace($DshHome) -and -not [string]::IsNullOrWhiteSpac
   $DshHome = Split-Path -Parent (Split-Path -Parent $env:DSH_PROFILE_DIR)
 }
 if ([string]::IsNullOrWhiteSpace($DshHome)) { $DshHome = Join-Path $env:USERPROFILE '.dsh' }
-$DshHome = [System.IO.Path]::GetFullPath($DshHome)
+$DshHome = Get-AbsPath $DshHome
 $profilesRoot = Join-Path $DshHome 'profiles'
+
+# Roots this script may write into. Everything else is refused, so a wrong
+# -DshHome or a stray variable can never aim a delete at the user profile.
+$allowedRoots = @(
+  (Join-Path $env:USERPROFILE '.dsh'),
+  $DshHome,
+  $env:DSH_HOME,
+  $env:DSH_PROFILE_DIR,
+  $(if (-not [string]::IsNullOrWhiteSpace($env:DSH_PROFILE_DIR)) { Split-Path -Parent $env:DSH_PROFILE_DIR } else { '' }),
+  $AllowRoot
+) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-AbsPath $_ } | Select-Object -Unique
 
 Write-Step "$PluginName $version -> DSH home $DshHome"
 Write-Ok "source: $Source"
+Write-Ok "allowed roots: $($allowedRoots -join ' | ')"
 
 if (-not (Test-Path -LiteralPath $profilesRoot)) {
   Stop-Install "No DSH profiles at $profilesRoot.`nInstall DeepSeek Harness and start it once, or pass -DshHome <dir>."
@@ -113,9 +212,22 @@ if ([string]::IsNullOrWhiteSpace($ProfileName)) {
   Stop-Install "Cannot pick a profile. Found: $($names -join ', '). Pass -Profile <name>."
 }
 
+# A profile name must be a single folder name; refuse separators so the name
+# cannot climb out of the profiles root.
+if ($ProfileName -match '[\\/:]' -or $ProfileName -eq '.' -or $ProfileName -eq '..') {
+  Stop-Install "Invalid profile name '$ProfileName'. Pass a single folder name."
+}
+
 $profileDir = Join-Path $profilesRoot $ProfileName
 if (-not (Test-Path -LiteralPath $profileDir)) {
   Stop-Install "Profile directory does not exist: $profileDir`nAvailable: $((@(Get-ChildItem -LiteralPath $profilesRoot -Directory -ErrorAction SilentlyContinue) | ForEach-Object { $_.Name }) -join ', ')"
+}
+$profileDir = Get-AbsPath $profileDir
+
+$insideAllowed = $false
+foreach ($root in $allowedRoots) { if (Test-PathInside $profileDir $root) { $insideAllowed = $true; break } }
+if (-not $insideAllowed) {
+  Stop-Install "Refusing to touch profile $profileDir : it is outside every allowed root ($($allowedRoots -join '; ')). Pass -AllowRoot <dir> if this is intentional."
 }
 Write-Ok "profile: $ProfileName ($profileDir)"
 
@@ -173,7 +285,7 @@ if ($existing -and $existing.LinkType) {
 }
 elseif ($existing) {
   Write-Step "Replacing the previous copy at $target"
-  Remove-Item -LiteralPath $target -Recurse -Force
+  Remove-PluginDirectory -Target $target -AllowedRoots $allowedRoots -Label 'previous copy'
 }
 
 if ($copyNeeded) {
@@ -186,22 +298,29 @@ if ($copyNeeded) {
     '/XD', '.git', 'node_modules', 'dist', '.acl-recovery',
     '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:1', '/W:1'
   )
-  & $robocopy @roboArgs | Out-Null
-  $roboCode = $LASTEXITCODE
-  if ($roboCode -ge 8) { Stop-Install "Copying the plugin files failed (robocopy exit code $roboCode)." }
-  Write-Ok "files copied to $target"
+  if ($PSCmdlet.ShouldProcess($target, "Copy plugin files from $Source")) {
+    & $robocopy @roboArgs | Out-Null
+    $roboCode = $LASTEXITCODE
+    if ($roboCode -ge 8) { Stop-Install "Copying the plugin files failed (robocopy exit code $roboCode)." }
+    Write-Ok "files copied to $target"
+  }
 }
 
 $copiedManifest = Join-Path $target 'package.json'
-if (-not (Test-Path -LiteralPath $copiedManifest)) { Stop-Install "Copy failed: $copiedManifest is missing." }
-$clientBytes = 0
-$clientPath = Join-Path $target 'client.js'
-if (Test-Path -LiteralPath $clientPath) { $clientBytes = (Get-Item -LiteralPath $clientPath).Length }
-if ($clientBytes -lt 1000000) {
-  Write-Warn2 "client.js is only $clientBytes bytes - the copy may be incomplete."
+if ($WhatIfPreference) {
+  Write-Host "  [dry] would verify copy at $target" -ForegroundColor DarkGray
 }
 else {
-  Write-Ok ("client.js present ({0:N0} bytes)" -f $clientBytes)
+  if (-not (Test-Path -LiteralPath $copiedManifest)) { Stop-Install "Copy failed: $copiedManifest is missing." }
+  $clientBytes = 0
+  $clientPath = Join-Path $target 'client.js'
+  if (Test-Path -LiteralPath $clientPath) { $clientBytes = (Get-Item -LiteralPath $clientPath).Length }
+  if ($clientBytes -lt 1000000) {
+    Write-Warn2 "client.js is only $clientBytes bytes - the copy may be incomplete."
+  }
+  else {
+    Write-Ok ("client.js present ({0:N0} bytes)" -f $clientBytes)
+  }
 }
 
 # ---------------------------------------------------------------- patch ----
@@ -232,21 +351,28 @@ else {
   $text += "    - id: $RowId$nl"
   $text += "      name: `"$PluginName`"$nl"
 
-  if (Test-Path -LiteralPath $patchPath) {
-    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    $backup = "$patchPath.bak-adoc-$stamp"
-    Copy-Item -LiteralPath $patchPath -Destination $backup
-    Write-Ok "backup: $backup"
+  if ($PSCmdlet.ShouldProcess($patchPath, "Append loader row (backup first)")) {
+    if (Test-Path -LiteralPath $patchPath) {
+      $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+      $backup = "$patchPath.bak-adoc-$stamp"
+      Copy-Item -LiteralPath $patchPath -Destination $backup
+      Write-Ok "backup: $backup"
+    }
+    Write-TextFile -Path $patchPath -Text $text -HasBom $hasBom
+    Write-Ok "cordis.patch.yml now mounts $PluginName (row id: $RowId)"
   }
-  Write-TextFile -Path $patchPath -Text $text -HasBom $hasBom
-  Write-Ok "cordis.patch.yml now mounts $PluginName (row id: $RowId)"
+  else {
+    Write-Host "  [dry] would append loader row to $patchPath" -ForegroundColor DarkGray
+  }
 }
 
 # --------------------------------------------------------------- verify ----
 
-$check = Read-TextFile $patchPath
-if ($check.Text -notmatch $rowPattern) {
-  Stop-Install "Verification failed: the loader row is not in $patchPath."
+if (-not $WhatIfPreference) {
+  $check = Read-TextFile $patchPath
+  if ($check.Text -notmatch $rowPattern) {
+    Stop-Install "Verification failed: the loader row is not in $patchPath."
+  }
 }
 
 $running = @(Get-Process -Name 'DeepSeek Harness' -ErrorAction SilentlyContinue)
@@ -259,6 +385,11 @@ if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
 }
 
 Write-Host ''
-Write-Host "Installed $PluginName $version into profile '$ProfileName'." -ForegroundColor Green
-Write-Host "Next: fully quit DeepSeek Harness and start it again, then open any .adoc file."
+if ($WhatIfPreference) {
+  Write-Host "Dry run only: nothing was copied or written. Re-run without -WhatIf to install $PluginName $version into profile '$ProfileName'." -ForegroundColor Yellow
+}
+else {
+  Write-Host "Installed $PluginName $version into profile '$ProfileName'." -ForegroundColor Green
+  Write-Host "Next: fully quit DeepSeek Harness and start it again, then open any .adoc file."
+}
 exit 0
