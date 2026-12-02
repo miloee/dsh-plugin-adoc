@@ -17,6 +17,8 @@
     "client.template.js",
     "vendor/asciidoctor.script.js",
     "scripts/build.js",
+    "install.ps1",
+    "uninstall.ps1",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
