@@ -1,5 +1,8 @@
 # dsh-plugin-adoc
 
+[![npm version](https://img.shields.io/npm/v/dsh-plugin-adoc.svg)](https://www.npmjs.com/package/dsh-plugin-adoc)
+[![npm downloads](https://img.shields.io/npm/dm/dsh-plugin-adoc.svg)](https://www.npmjs.com/package/dsh-plugin-adoc)
+
 > Render **AsciiDoc** directly in the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) document preview sidebar.
 
 Click any `.adoc` file and see the formatted document — no HTML generation step, no system-level asciidoctor.
@@ -56,7 +59,7 @@ To remove it again, run `powershell -ExecutionPolicy Bypass -File .\uninstall.ps
 
 ### Option 2: npm / dsh CLI, one command
 
-The npm package name is `dsh-plugin-adoc`; it ships its own bundle patch, so installation also mounts it. `dsh` and `pnpm` must be on `PATH`:
+The npm package name is [`dsh-plugin-adoc`](https://www.npmjs.com/package/dsh-plugin-adoc) (currently 1.1.0); it ships its own bundle patch, so installation also mounts it. `dsh` and `pnpm` must be on `PATH`:
 
 ```powershell
 npm i -g pnpm      # if pnpm is missing
@@ -69,7 +72,7 @@ dsh plugin add dsh-plugin-adoc
 dsh plugin remove dsh-plugin-adoc
 ```
 
-If `npm view dsh-plugin-adoc version` answers 404, this version is not on npm yet — use Option 1.
+If `npm view dsh-plugin-adoc version` answers 404, check that the registry is reachable (`npm config get registry` should be `https://registry.npmjs.org/`), or use Option 1.
 
 > Do not mix the two routes. If you installed with Option 1, run `uninstall.ps1` first; `install.ps1` notices a bundle-registered copy and skips itself instead of writing a second row.
 

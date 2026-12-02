@@ -1,5 +1,8 @@
 # dsh-plugin-adoc
 
+[![npm version](https://img.shields.io/npm/v/dsh-plugin-adoc.svg)](https://www.npmjs.com/package/dsh-plugin-adoc)
+[![npm downloads](https://img.shields.io/npm/dm/dsh-plugin-adoc.svg)](https://www.npmjs.com/package/dsh-plugin-adoc)
+
 > 在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）的右侧文档预览栏里直接渲染 **AsciiDoc**。
 
 点开任意 `.adoc` 文件就能看到排版好的文档，不需要先生成 HTML，也不需要安装系统级 asciidoctor。
@@ -60,7 +63,7 @@ DSH 的文档预览原生支持 Markdown / HTML / 图片 / PDF，但没有 Ascii
 
 ### 方式二：npm / dsh CLI 一条命令
 
-npm 上的包名是 `dsh-plugin-adoc`，包自带 bundle patch，安装后会自动挂载。前提是 `dsh` 和 `pnpm` 都在 PATH 上：
+npm 上的包名是 [`dsh-plugin-adoc`](https://www.npmjs.com/package/dsh-plugin-adoc)（当前版本 1.1.0），包自带 bundle patch，安装后会自动挂载。前提是 `dsh` 和 `pnpm` 都在 PATH 上：
 
 ```powershell
 npm i -g pnpm      # 还没有 pnpm 时
@@ -73,7 +76,7 @@ dsh plugin add dsh-plugin-adoc
 dsh plugin remove dsh-plugin-adoc
 ```
 
-如果 `npm view dsh-plugin-adoc version` 报 404，说明这个版本还没发布到 npm，改用方式一。
+如果 `npm view dsh-plugin-adoc version` 报 404，检查 registry 是否可用（`npm config get registry` 应为 `https://registry.npmjs.org/`），或改用方式一。
 
 > 两种方式**不要叠加**：如果已经用方式一装过，先跑 `uninstall.ps1` 再用 npm；反之，`install.ps1` 检测到该 profile 已按 bundle 方式安装时会直接跳过，不会写第二条挂载项。
 
